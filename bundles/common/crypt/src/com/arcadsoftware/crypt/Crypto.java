@@ -471,8 +471,13 @@ public final class Crypto {
 		}
         byte[] result = new byte[hash.length + salt.length + 12];
         setIntByte(result, 0, algorithm);
-        setIntByte(result, 4, iterations - HASHMINITERATIONS);
-        setIntByte(result, 8, salt.length - SALTMINSIZE);
+        if (algorithm == 3) {
+	        setIntByte(result, 4, iterations - HASHMINITERATIONS);
+	        setIntByte(result, 8, salt.length - SALTMINSIZE);
+        } else {
+	        setIntByte(result, 4, iterations);
+	        setIntByte(result, 8, salt.length);
+        }
         System.arraycopy(hash, 0, result, 12, hash.length);
         System.arraycopy(salt, 0, result, 12 + hash.length, salt.length);
         return Base64.getEncoder().encodeToString(result);
@@ -580,7 +585,7 @@ public final class Crypto {
 			int a = getIntByte(h, 0);
 			int i = getIntByte(h, 4);
 			int s = getIntByte(h, 8);
-			if ((a < 2) || (i < 1) || (s < 1)) {
+			if ((a < 2) || (i < 0) || (s < 0)) {
 				return false;
 			}
 		} catch (Exception e) {
@@ -611,7 +616,7 @@ public final class Crypto {
 			int a = getIntByte(h, 0);
 			int i = getIntByte(h, 4);
 			int s = getIntByte(h, 8);
-			if ((a < 2) || (i < 1) || (s < 1)) {
+			if ((a < 2) || (i < 0) || (s < 0)) {
 				return false;
 			}
 		} catch (Exception e) {
@@ -1899,16 +1904,15 @@ public final class Crypto {
 	 * @return true if the fog algorithm was applied onto the string text, false otherwise
 	 */
 	public static boolean isFoggedString(String text) {
-		if (text == null || text.length() == 0) {
+		if ((text == null) || (text.length() < 2)) {
 			return false;
-		} else if (isHexString(text)) {
+		}
+		if (isHexString(text)) {
 			// if the string is in hexadecimal format, it was fogged with the first version of the fog algorithm
 			return true;
-		} else if (text.substring(0,2).equals(FOG_PREFIX)) {
-			// the string starts with the prefix identifying the fog algorithm, it is fogged then
-			return true;
 		}
-		return false;
+		// the string starts with the prefix identifying the fog algorithm, it is fogged then
+		return text.substring(0,2).equals(FOG_PREFIX);
 	}
 
 	/**
@@ -1922,7 +1926,7 @@ public final class Crypto {
 			return false;
 		}
 		for (char c: text.toCharArray()) {
-			if ((c < 48) || ((c > 57) && (c < 65)) || (c > 70)) {
+			if ((c < 48) || ((c > 57) && (c < 65)) || ((c > 70) &&  (c < 97)) || (c > 102)) {
 				return false;
 			}
 		}
