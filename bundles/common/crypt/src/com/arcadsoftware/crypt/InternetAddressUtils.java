@@ -160,6 +160,9 @@ public class InternetAddressUtils {
 	 * @return
 	 */
 	public static boolean isIPv6Address(final String ip) {
+		if ((ip == null) || ip.isBlank()) {
+			return false;
+		}
 		int ddn = 0;
 		int p = 0;
 		for (int i = ip.indexOf(':'); i >= 0; i = ip.indexOf(':', p)) {
@@ -176,6 +179,7 @@ public class InternetAddressUtils {
 			if (p == ip.length()) {
 				return false;
 			}
+			ddn++;
 		}
 		if ((ddn == 0) || (ddn > 7)) {
 			return false;

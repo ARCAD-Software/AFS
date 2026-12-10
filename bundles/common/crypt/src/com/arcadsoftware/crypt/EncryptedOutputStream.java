@@ -160,7 +160,7 @@ public class EncryptedOutputStream extends OutputStream {
 	 * 
 	 */
 	public EncryptedOutputStream(byte[] encryptionKey, OutputStream stream) throws EncryptionException, IOException {
-		this(encryptionKey, 500, Deflater.NO_COMPRESSION, stream);
+		this(encryptionKey, 500, Deflater.BEST_COMPRESSION, stream);
 	}
 	
 	/**
