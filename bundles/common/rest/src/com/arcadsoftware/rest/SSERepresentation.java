@@ -475,7 +475,7 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 								} else {
 									rtemp.add(e);
 								}
-								e = queue.poll();
+								e = replay.poll();
 							}
 							if (found) {
 								replay.addAll(rtemp);
