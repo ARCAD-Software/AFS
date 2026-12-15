@@ -532,6 +532,7 @@ public abstract class AbstractConfigurationStorage {
 						line = line.trim();
 						if (!line.isEmpty() && (line.charAt(0) != '#') && (line.charAt(0) != ';')) {
 							if ((line.charAt(0) == '[') && (line.charAt(line.length() - 1) == ']')) {
+								fpid = null;
 								line = line.substring(1, line.length() - 1).trim();
 								int i = line.indexOf('/');
 								if (i > 0) {
