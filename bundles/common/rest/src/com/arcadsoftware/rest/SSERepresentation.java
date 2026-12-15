@@ -86,11 +86,21 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 	 * 
 	 * <p>
 	 * In that case the SSErepresentation will have to be resumed when it is used for the first time.
+	 */
+	public SSERepresentation() {
+		this((Response) null, Language.ENGLISH_US, 0);
+	}
+	
+	/**
+	 * Pre-create a new Server Send Event stream.
+	 * 
+	 * <p>
+	 * In that case the SSErepresentation will have to be resumed when it is used for the first time.
 	 * 
 	 * @param language The Language used in this stream.
 	 */
 	public SSERepresentation(Language language) {
-		this(null, language, 0);
+		this((Response) null, language, 0);
 	}
 	
 	/**
@@ -130,6 +140,17 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 		setResponse(response);
 	}
 
+	/**
+	 * Create a new Server Send Event stream, with a "keep alive" ping mechanism and a ID counter generator which can be used to generate complex ID.
+	 * 
+	 * <p>
+	 * By default the "ping" event is an event with "ping" as name and an empty JSON object as data.
+	 * 
+	 * @param idCounter The ID counter.
+	 * @param response The actual HTTP Response object, it require dedicated configuration to correctly process this representation.
+	 * @param language The Language used in this stream.
+	 * @param pingDelay The delay of inactivity between each ping event, a null of negative value disable this message. The delay is given in milli-seconds.
+	 */
 	public SSERepresentation(ISSEIdGenerator idCounter, Response response, Language language, long pingDelay) {
 		super(TEXT_EVENTSTREAM);
 		setCharacterSet(CharacterSet.UTF_8);
@@ -145,6 +166,25 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 		currentId = idCounter;
 		connected = new AtomicBoolean(false);
 		setResponse(response);
+	}
+
+	/*
+	 * Only used to clone the representation.
+	 */
+	private SSERepresentation(ISSEIdGenerator currentId, Language language, long pingDelay) {
+		super(TEXT_EVENTSTREAM);
+		setCharacterSet(CharacterSet.UTF_8);
+		setLanguages(Arrays.asList(language));
+		working = new AtomicInteger(WORKING_RUNNING);
+		if (pingDelay < 10) {
+			this.pingDelay = 0;
+		} else {
+			this.pingDelay = pingDelay;
+		}
+		queue = new ConcurrentLinkedQueue<>();
+		shared = false;
+		this.currentId = currentId;
+		connected = new AtomicBoolean(false);
 	}
 
 	/**
@@ -351,7 +391,7 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 	 * @param data The event data, may be null.
 	 */
 	public void pushTerminateEvent(Object data) {
-		pushTerminateEvent(null, data, 0);
+		pushTerminateEvent(null, data, -1);
 	}
 	
 	/**
@@ -361,10 +401,12 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 	 * The events are always sent asynchronously. 
 	 * 
 	 * @param data The event data, may be null.
-	 * @param retry a positive delay in milli-second sent to the client to wait before to resume this stream connection.
+	 * @param retry a positive, non null, delay in milli-second sent to the client to wait before to resume this stream connection.
 	 */
 	public void pushTerminateEvent(Object data, int retry) {
-		pushTerminateEvent(null, data, retry);
+		if (retry > 0) {
+			pushTerminateEvent(null, data, retry);
+		}
 	}
 	
 	/**
@@ -388,7 +430,9 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 	 * 
 	 * @param event The event name, may be null.
 	 * @param data The event data, may be null.
-	 * @param retry a positive delay in milli-second sent to the client to wait before to resume this stream connection.
+	 * @param retry a positive delay in milli-second sent to the client to wait before to resume 
+	 * 		this stream connection. A zero value will not terminate the stream. A negative value 
+	 * 		will terminate it without any other information.
 	 */
 	public void pushTerminateEvent(String event, Object data, int retry) {
 		if (working.get() > WORKING_STOPPING) {
@@ -431,8 +475,10 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 					throw new ResourceException(Status.SERVER_ERROR_INTERNAL, "Only JSON Object are allowed as Server Send Event Data.");
 				}
 			}
-			while (queue.size() > queueMaxSize) {
-				queue.poll();
+			if (queueMaxSize > 0) {
+				while (queue.size() > queueMaxSize) {
+					queue.poll();
+				}
 			}
 		}
 	}
@@ -449,13 +495,16 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 	 * sent back. So to resume the stream to the latest event to be sent you can set the header 
 	 * value to -1.
 	 * 
+	 * <p>
+	 * Note that resuming a terminated SSERepresentation may lead to unexpected results.
+	 * 
 	 * @param response The actual HTTP Response object, it require dedicated configuration to 
 	 *        correctly process this representation.
 	 * @param id if not null ensure that the first event sent will have an ID at least 
 	 *        equal to this value. If required currently waiting message will be purged if their ID is to low.
 	 */
 	public void resume(final Response response, final String id) {
-		disconnect();
+		disconnect(true);
 		if (id != null) {
 			if (currentId.possess(id)) {
 				if (replay != null) {
@@ -477,8 +526,8 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 								}
 								e = replay.poll();
 							}
+							replay.addAll(rtemp);
 							if (found) {
-								replay.addAll(rtemp);
 								e = queue.poll();
 								while (e != null) {
 									temp.add(e);
@@ -534,7 +583,7 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 	 * @see #resume(Response, long)
 	 */
 	public void resume(final Response response) {
-		disconnect();
+		disconnect(true);
 		working.set(WORKING_RUNNING);
 		setResponse(response);
 		setAvailable(true);
@@ -543,7 +592,7 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 	/**
 	 * Force the representation to stop the current working thread...
 	 */
-	protected void disconnect() {
+	protected void disconnect(boolean wait) {
 		if (connected.get()) {
 			logger.debug("SSERepresentation force to stop other pending connection.");
 			synchronized (this) {
@@ -561,12 +610,22 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 				if (working.get() > WORKING_STOP) {
 					logger.debug("SSERepresentation pending connection still working... killing it.");
 					working.set(WORKING_STOP);
-					try {
-						Thread.sleep(50);
-					} catch (InterruptedException e) {
-						return;
+					if (wait) {
+						try {
+							Thread.sleep(50);
+						} catch (InterruptedException e) {
+							return;
+						}
+						int t = 0;
+						while (connected.get() && (t++ < 100)) {
+							try {
+								Thread.sleep(50);
+							} catch (InterruptedException e) {
+								return;
+							}
+						}
+						// should be ok here (or the other thread may be stuck !)
 					}
-					// should be ok here (or the other thread may be stuck !)
 				}
 			}				
 		}
@@ -680,7 +739,7 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 		if (shared) {
 			result = new SSERepresentation(currentId, null, getLanguages().get(0), pingDelay);
 		} else {
-			result = new SSERepresentation(currentId.clone(), null, getLanguages().get(0), pingDelay);
+			result = new SSERepresentation(currentId.clone(), getLanguages().get(0), pingDelay);
 		}
 		result.working.set(WORKING_STOP);
 		synchronized (this) {
@@ -710,7 +769,7 @@ public class SSERepresentation extends OutputRepresentation implements Cloneable
 					}
 				}
 			}
-			for (Event e: queue.toArray(new Event[replay.size()])) {
+			for (Event e: queue.toArray(new Event[queue.size()])) {
 				if (e.id.equals(id)) {
 					return true;
 				}
