@@ -32,6 +32,8 @@ import jakarta.mail.Message;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Multipart;
 import jakarta.mail.Part;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
 import jakarta.mail.internet.MimeMultipart;
 import jakarta.mail.internet.MimePart;
 import jakarta.mail.internet.MimePartDataSource;
@@ -363,7 +365,13 @@ public class MailMessage {
 			} else if (part.isMimeType("message/rfc822")) { //$NON-NLS-1$
 				// This is a Nested Message (i.e. a .msg file)
 				try {
-					return processContent((Part) part.getContent());
+					Object content = part.getContent();
+					if (content instanceof Part) {
+						return processContent((Part) content);
+					}
+					try (InputStream is = part.getInputStream()) {
+						return processContent(new MimeMessage((Session) null, is));
+					}
 				} catch (IOException e) {
 					setErrorLevel(CRITICAL_ERROR, Messages.MailMessage_ErrorIOExceptionNMP + e.getMessage());
 					Activator.getInstance().debug(Messages.MailMessage_ErrorIOExceptionNMP, e);

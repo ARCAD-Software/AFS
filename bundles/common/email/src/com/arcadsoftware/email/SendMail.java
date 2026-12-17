@@ -35,6 +35,7 @@ import jakarta.activation.DataHandler;
 import jakarta.activation.DataSource;
 import jakarta.activation.FileDataSource;
 import jakarta.mail.Address;
+import jakarta.mail.Header;
 import jakarta.mail.MessagingException;
 import jakarta.mail.Session;
 import jakarta.mail.Transport;
@@ -65,6 +66,7 @@ import org.bouncycastle.mail.smime.SMIMESignedGenerator;
 import org.bouncycastle.operator.OperatorCreationException;
 
 import com.arcadsoftware.crypt.ConfiguredSSLContext;
+import com.arcadsoftware.email.internal.MailContentHandlers;
 import com.arcadsoftware.email.internal.Messages;
 import com.arcadsoftware.mail.Attachment;
 import com.arcadsoftware.mail.FileAttachment;
@@ -81,6 +83,7 @@ public class SendMail implements ISendMail {
 		if (Security.getProperty(BouncyCastleProvider.PROVIDER_NAME) == null) {
 			Security.addProvider(new BouncyCastleProvider());
 		}
+		MailContentHandlers.install();
 	}
 
 	public static final String PROP_SMTPHOSTNAME = "mail.smtp.host"; //$NON-NLS-1$
@@ -433,13 +436,19 @@ public class SendMail implements ISendMail {
 			// Create a new message
 			MimeMessage message = new MimeMessage(session);
 			// Set the FROM field
-			if ((fromEmail != null) && (fromEmail.length() > 0) && (fromName != null) && (fromName.length() > 0)) {
-				message.setFrom(new InternetAddress(fromEmail,fromName));
-			} else if ((fromEmail != null) && (fromEmail.length() > 0)) {
-				message.setFrom(new InternetAddress(fromEmail));
+			if ((fromEmail != null) && (fromEmail.length() > 0)) {
+				if ((fromName != null) && (fromName.length() > 0)) {
+					message.setFrom(new InternetAddress(fromEmail, fromName));
+				} else if ((this.fromName != null) && (this.fromName.length() > 0)) {
+					message.setFrom(new InternetAddress(fromEmail, this.fromName));
+				} else {
+					message.setFrom(new InternetAddress(fromEmail));
+				}
 			} else if ((this.fromEmail != null) && (this.fromEmail.length() > 0)) {
-				if ((this.fromName != null) && (this.fromName.length() > 0)) {
-					message.setFrom(new InternetAddress(this.fromEmail,this.fromName));
+				if ((fromName != null) && (fromName.length() > 0)) {
+					message.setFrom(new InternetAddress(this.fromEmail, fromName));
+				} else if ((this.fromName != null) && (this.fromName.length() > 0)) {
+					message.setFrom(new InternetAddress(this.fromEmail, this.fromName));
 				} else {
 					message.setFrom(new InternetAddress(this.fromEmail));
 				}
@@ -450,7 +459,9 @@ public class SendMail implements ISendMail {
 			// Set the ReplyTo field
 			if ((replyToEmail != null) && (replyToEmail.length() > 0)) {
 				if ((fromName != null) && (fromName.length() > 0)) {
-					message.setReplyTo(new InternetAddress[]{new InternetAddress(replyToEmail,fromName)});
+					message.setReplyTo(new InternetAddress[]{new InternetAddress(replyToEmail, fromName)});
+				} else if ((this.fromName != null) && (this.fromName.length() > 0)) {
+					message.setReplyTo(new InternetAddress[]{new InternetAddress(replyToEmail, this.fromName)});
 				} else {
 					message.setReplyTo(new InternetAddress[]{new InternetAddress(replyToEmail)});
 				}
@@ -531,11 +542,18 @@ public class SendMail implements ISendMail {
 				if (keyStore == null) {
 					MimeMultipart multipart = new MimeMultipart();
 					multipart.addBodyPart(messageBodyPart);
-					appendAttachments(multipart, attachments);
+					if (((attachments != null) && (attachments.size() > 0))) {
+						appendAttachments(multipart, attachments);
+					}
 					message.setContent(multipart, multipart.getContentType());
 				} else {
 					messageBodyPart = generateSecuredMessage(messageBodyPart, attachments);
 					message.setContent(messageBodyPart, messageBodyPart.getContentType());
+					// Les en-tetes et le contenu de la partie securisee deviennent ceux du message.
+					message.setDataHandler(messageBodyPart.getDataHandler());
+					for (Header header : Collections.list(messageBodyPart.getAllHeaders())) {
+						message.setHeader(header.getName(), header.getValue());
+					}
 				}
 			}
 			message.saveChanges();
@@ -587,18 +605,19 @@ public class SendMail implements ISendMail {
 
 	private void appendAttachments(MimeMultipart multipart, List<Attachment> attachments)
 			throws MessagingException, IOException {
-		MimeBodyPart messageBodyPart;
-		for(Attachment a: attachments) {
-			messageBodyPart = new MimeBodyPart();
-			if (a instanceof FileAttachment) {
-				messageBodyPart.setDataHandler(new DataHandler(new FileDataSource(((FileAttachment)a).getFile())));
-			} else if (a instanceof DataSource) {
-				messageBodyPart.setDataHandler(new DataHandler((DataSource)a));
-			} else {
-				messageBodyPart.setDataHandler(new DataHandler(new ByteArrayDataSource(a.getContentStream(),a.getMimeType())));
+		if (attachments != null) {
+			for (Attachment a: attachments) {
+				MimeBodyPart messageBodyPart = new MimeBodyPart();
+				if (a instanceof FileAttachment) {
+					messageBodyPart.setDataHandler(new DataHandler(new FileDataSource(((FileAttachment)a).getFile())));
+				} else if (a instanceof DataSource) {
+					messageBodyPart.setDataHandler(new DataHandler((DataSource)a));
+				} else {
+					messageBodyPart.setDataHandler(new DataHandler(new ByteArrayDataSource(a.getContentStream(),a.getMimeType())));
+				}
+				messageBodyPart.setFileName(a.getFileName());
+				multipart.addBodyPart(messageBodyPart);
 			}
-			messageBodyPart.setFileName(a.getFileName());
-			multipart.addBodyPart(messageBodyPart);
 		}
 	}
 
@@ -608,7 +627,9 @@ public class SendMail implements ISendMail {
 		MimeBodyPart msg = new MimeBodyPart();
         MimeMultipart mp = new MimeMultipart();
         mp.addBodyPart(messageBodyPart);
-        appendAttachments(mp, attachments);
+        if ((attachments != null) && (attachments.size() > 0)) {
+        	appendAttachments(mp, attachments);
+        }
         // be careful about setting extra headers here. Some mail clients
         // ignore the To and From fields (for example) in the body part
         // that contains the multipart. The result of this will be that the
@@ -616,7 +637,7 @@ public class SendMail implements ISendMail {
         // a client that exhibits this behaviour.
         msg.setContent(mp);
         try {
-			if (keyStore.containsAlias(signAlias)) {
+			if ((signAlias != null) && keyStore.containsAlias(signAlias)) {
 				if (!Collections.addAll(certList, keyStore.getCertificateChain(signAlias))) {
 					logger.error("Unable to Sign the EMAIL Message, alias not found: " + signAlias);
 					return msg;
@@ -658,23 +679,15 @@ public class SendMail implements ISendMail {
 		        mp = signer.generate(msg); //$NON-NLS-1$
 		        msg = new MimeBodyPart();
 		        msg.setContent(mp);
-			}        
-			if (keyStore.containsAlias(signAlias)) {
-		        Certificate[]   chain = keyStore.getCertificateChain(cryptAlias);
+			}
+			if ((cryptAlias != null) && keyStore.containsAlias(cryptAlias)) {
+		        Certificate[] chain = keyStore.getCertificateChain(cryptAlias);
 		        // create the generator for creating an smime/encrypted message
 		        SMIMEEnvelopedGenerator  gen = new SMIMEEnvelopedGenerator();
 		        gen.addRecipientInfoGenerator(new JceKeyTransRecipientInfoGenerator((X509Certificate) chain[0]).setProvider(BouncyCastleProvider.PROVIDER_NAME));
-		        // create a subject key id - this has to be done the same way as
-		        // it is done in the certificate associated with the private key
-		        // version 3 only.
-		        /*
-		        MessageDigest dig = MessageDigest.getInstance("SHA1", BouncyCastleProvider.PROVIDER_NAME);
-		        dig.update(cert.getPublicKey().getEncoded());
-		        gen.addKeyTransRecipient(cert.getPublicKey(), dig.digest());
-		        */
 		        // create the base for our message
 		        msg = gen.generate(msg, new JceCMSContentEncryptorBuilder(CMSAlgorithm.RC2_CBC).setProvider(BouncyCastleProvider.PROVIDER_NAME).build());
-			}
+			} 
         } catch (KeyStoreException|
         		SMIMEException|
         		CMSException|
